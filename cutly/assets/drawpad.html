@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cutly Draw Pad</title>
+<style>
+:root{--bg:#f3f1ec;--ink:#1c1b19;--tray:#ffffff;--line:#d8d4ca;--go:#1f6fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#151517;--ink:#f1efe9;--tray:#222226;--line:#3a3a40;--go:#4c8dff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+ padding:env(safe-area-inset-top) 10px calc(16px + env(safe-area-inset-bottom))}
+main{max-width:900px;margin:0 auto}
+h1{font-size:17px;margin:12px 0 2px}
+p{margin:0 0 10px;opacity:.75}
+.stage{display:flex;justify-content:center}
+canvas{display:block;max-width:100%;max-height:68vh;touch-action:none;border-radius:10px;box-shadow:0 2px 14px rgba(0,0,0,.22);cursor:crosshair}
+.tray{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--tray);border:1px solid var(--line);border-radius:14px;padding:10px;margin:10px 0}
+.group{display:flex;gap:6px;align-items:center}
+button{font:inherit;color:inherit;background:var(--tray);border:1px solid var(--line);border-radius:10px;min-height:42px;padding:0 14px}
+button.dot,button.size{width:42px;padding:0;border-radius:50%;display:grid;place-items:center}
+button.dot span{width:28px;height:28px;border-radius:50%;border:1px solid rgba(128,128,128,.6)}
+button.size span{background:currentColor;border-radius:50%}
+button[aria-pressed=true]{outline:3px solid var(--go);outline-offset:1px}
+#copy{width:100%;min-height:52px;background:var(--go);border-color:var(--go);color:#fff;font-weight:700;font-size:17px}
+#copy:disabled{opacity:.45}
+textarea{width:100%;height:86px;margin-top:8px;border-radius:10px;border:1px solid var(--line);background:var(--tray);color:inherit;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
+#msg{min-height:20px;margin-top:6px;font-weight:600;opacity:1}
+</style></head>
+<body><main>
+<h1>Cutly Draw Pad <small id="when"></small></h1>
+<p>Draw on the picture, tap Copy, then paste the code into your chat.</p>
+<div class="stage"><canvas id="c" aria-label="Drawing area over your video frame"></canvas></div>
+<div class="tray">
+ <div class="group" id="colors"></div>
+ <div class="group" id="sizes"></div>
+ <div class="group"><button type="button" id="undo">Undo</button><button type="button" id="clear">Clear</button></div>
+</div>
+<button type="button" id="copy" disabled>Copy code</button>
+<p id="msg" role="status"></p>
+<textarea id="code" readonly placeholder="Your code shows up here after you draw." aria-label="Drawing code"></textarea>
+</main>
+<script>
+const DATA = /*DATA*/null;
+const COLORS = ['#ff3b30','#ffd60a','#32d74b','#0a84ff','#ffffff','#111111'];
+const SIZES = [6, 12, 24];  /* per 1000 of picture width */
+const $ = id => document.getElementById(id);
+const canvas = $('c'), ctx = canvas.getContext('2d'), img = new Image();
+let strokes = [], current = null, pointer = null, color = COLORS[0], size = SIZES[1];
+$('when').textContent = '· frame at ' + DATA.when;
+
+function choose(box, values, make, pick, first) {
+  values.forEach((v, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; make(b, v, i);
+    b.setAttribute('aria-pressed', i === first);
+    b.onclick = () => { pick(v); [...box.children].forEach(x => x.setAttribute('aria-pressed', x === b)); };
+    box.appendChild(b);
+  });
+}
+choose($('colors'), COLORS, (b, v, i) => { b.className = 'dot'; b.setAttribute('aria-label', ['Red','Yellow','Green','Blue','White','Black'][i]); b.innerHTML = '<span style="background:' + v + '"></span>'; }, v => color = v, 0);
+choose($('sizes'), SIZES, (b, v, i) => { b.className = 'size'; b.setAttribute('aria-label', ['Thin','Medium','Thick'][i]); const d = 6 + i * 7; b.innerHTML = '<span style="width:' + d + 'px;height:' + d + 'px"></span>'; }, v => size = v, 1);
+
+function paint() {
+  ctx.drawImage(img, 0, 0);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (const s of current ? strokes.concat([current]) : strokes) {
+    ctx.strokeStyle = s.c; ctx.lineWidth = s.w * canvas.width / 1000;
+    ctx.beginPath();
+    s.p.forEach(([x, y], i) => {
+      const px = x * canvas.width / 1000, py = y * canvas.height / 1000;
+      i ? ctx.lineTo(px, py) : (ctx.moveTo(px, py), ctx.lineTo(px + .1, py));
+    });
+    ctx.stroke();
+  }
+}
+function at(e) {
+  const r = canvas.getBoundingClientRect(), clamp = v => Math.max(0, Math.min(1000, Math.round(v)));
+  return [clamp((e.clientX - r.left) / r.width * 1000), clamp((e.clientY - r.top) / r.height * 1000)];
+}
+canvas.addEventListener('pointerdown', e => {
+  if (pointer !== null) return;
+  e.preventDefault(); pointer = e.pointerId;
+  try { canvas.setPointerCapture(pointer); } catch (_) {}
+  current = {c: color, w: size, p: [at(e)]}; paint();
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== pointer) return;
+  e.preventDefault(); current.p.push(at(e)); paint();
+});
+function end(e) {
+  if (e.pointerId !== pointer) return;
+  strokes.push(current); current = null; pointer = null; update();
+}
+canvas.addEventListener('pointerup', end);
+canvas.addEventListener('pointercancel', end);
+
+function simplify(p, eps) {
+  if (p.length < 3) return p;
+  const [ax, ay] = p[0], [bx, by] = p[p.length - 1], len = Math.hypot(bx - ax, by - ay);
+  let far = 0, at_ = 0;
+  for (let i = 1; i < p.length - 1; i++) {
+    const [x, y] = p[i];
+    const d = len ? Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / len : Math.hypot(x - ax, y - ay);
+    if (d > far) { far = d; at_ = i; }
+  }
+  if (far <= eps) return [p[0], p[p.length - 1]];
+  return simplify(p.slice(0, at_ + 1), eps).slice(0, -1).concat(simplify(p.slice(at_), eps));
+}
+function encode() {
+  const s = strokes.map(k => {
+    const flat = []; let px = 0, py = 0;
+    for (const [x, y] of simplify(k.p, 2.5)) { flat.push(x - px, y - py); px = x; py = y; }
+    return [k.c.slice(1), k.w, flat];
+  });
+  const body = btoa(JSON.stringify({s})).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  let sum = 0; for (const ch of body) sum = (sum + ch.charCodeAt(0)) % 65521;
+  return 'CUTLY1.' + DATA.id + '.' + body + '.' + sum;
+}
+function update() {
+  paint();
+  $('code').value = strokes.length ? encode() : '';
+  $('copy').disabled = !strokes.length;
+  $('msg').textContent = '';
+}
+$('undo').onclick = () => { strokes.pop(); update(); };
+$('clear').onclick = () => { strokes = []; update(); };
+$('code').onclick = () => $('code').select();
+$('copy').onclick = async () => {
+  const box = $('code'), done = () => $('msg').textContent = 'Copied. Paste it into your chat.';
+  try { await navigator.clipboard.writeText(box.value); return done(); } catch (_) {}
+  box.focus(); box.select(); box.setSelectionRange(0, box.value.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+  ok ? done() : $('msg').textContent = 'Copy failed. Press and hold the box below, choose Select all, then Copy.';
+};
+img.onload = () => { canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; paint(); };
+img.src = DATA.image;
+</script>
+</body></html>
