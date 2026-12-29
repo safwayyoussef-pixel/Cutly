@@ -1,3 +1,5 @@
+<img src="logo.png" alt="Cutly logo" width="128">
+
 # Cutly
 
 A skill that lets Claude edit videos and photos from plain-language requests.
